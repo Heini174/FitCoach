@@ -36,6 +36,7 @@ const DEFAULT_PROFILE = {
   alter: '', gewicht: '', hfmax: '', ftp: '',
   level: 'mittel', sportarten: ['rad', 'lauf', 'kraft', 'yoga'],
   tage: [1, 2, 4, 6, 0], minuten: 45, langerTag: 6,
+  kurzbefehl: 'FitCoach Daten',
   ausstattung: 'Rennrad, Rollentrainer mit Zwift, Kurzhanteln, Widerstandsband, Yogamatte',
   notizen: ''
 };
@@ -403,6 +404,11 @@ function importHint(r, missing) {
   if (unknown.length) h += ` Unbekannte Bezeichnungen im Text: <b>${esc(unknown.join(', '))}</b> – bitte genau wie in der Anleitung schreiben.`;
   return h + ' Du kannst mir den empfangenen Text auch schicken.';
 }
+function backFromShortcut() {
+  modal(`<h3>Daten abgeholt? ⌚</h3><p>Tippe auf <b>Jetzt einfügen</b> und danach auf die kleine Blase <b>„Einsetzen“</b>, die iOS einblendet.</p>
+    <div class="btns"><button class="btn primary block" data-action="importClip">Jetzt einfügen</button><button class="btn ghost block" data-action="close">Abbrechen</button></div>
+    <p class="muted small">Kam eine Fehlermeldung im Kurzbefehl? Prüfe, ob er genau „${esc(state.profile.kurzbefehl || 'FitCoach Daten')}“ heißt (Profil → Name deines Kurzbefehls).</p>`);
+}
 async function importClipboard() {
   let text = null;
   try { text = await navigator.clipboard.readText(); } catch { text = null; }
@@ -576,7 +582,7 @@ function viewHeute() {
   } else {
     html += `<div class="card"><h2>Erholung heute</h2><p class="muted">Noch keine Watch-Werte für heute. Führe deinen Kurzbefehl aus und tippe dann auf „Watch-Daten einfügen“.</p></div>`;
   }
-  html += `<div class="btns" style="margin-top:0"><button class="btn primary grow" data-action="importClip">⌚ Watch-Daten einfügen</button><button class="btn" data-action="metricForm">Manuell</button></div>`;
+  html += `<div class="btns" style="margin-top:0"><button class="btn primary grow" data-action="runShortcut">⌚ Health-Daten holen</button><button class="btn" data-action="importClip">Einfügen</button><button class="btn" data-action="metricForm">Manuell</button></div>`;
 
   const s = state.plan[t];
   if (s) {
@@ -741,22 +747,28 @@ function viewVerlauf() {
   return html;
 }
 
-const SHORTCUT_JSON = `{"datum":"[Datum]","ruhepuls":"[Ruhepuls]","hrv":"[HRV]","schlaf_h":"[Schlaf]","schritte":"[Schritte]","aktivkcal":"[Aktivenergie]"}`;
 function shortcutGuide() {
+  const n = esc(state.profile.kurzbefehl || 'FitCoach Daten');
   return `<details><summary>⌚ Kurzbefehl einrichten (einmalig, ca. 10 Min.)</summary>
-  <p class="muted small">In der App „Kurzbefehle“ auf dem iPhone einen neuen Kurzbefehl „FitCoach Daten“ anlegen. Bezeichnungen können je nach iOS-Version leicht abweichen.</p>
+  <p class="muted small">App „Kurzbefehle“ öffnen → „+“ → oben den Namen auf <b>${n}</b> ändern. Dann diese Aktionen über die Suche unten hinzufügen. Bezeichnungen können je nach iOS-Version leicht abweichen.</p>
   <ol>
-    <li><b>Ruhepuls:</b> Aktion „Gesundheitsproben suchen“ → Typ <i>Ruheherzfrequenz</i>, Startdatum <i>ist heute</i>, sortiert nach Startdatum <i>Neueste zuerst</i>, Limit 1. Danach „Variable festlegen“ → Name <code>Ruhepuls</code>.</li>
-    <li><b>HRV:</b> „Gesundheitsproben suchen“ → Typ <i>Herzfrequenzvariabilität</i>, Startdatum <i>in den letzten 1 Tagen</i>. Dann „Statistik berechnen“ → <i>Durchschnitt</i>. Variable <code>HRV</code>.</li>
-    <li><b>Schlaf:</b> „Gesundheitsproben suchen“ → Typ <i>Schlafanalyse</i>, Startdatum <i>in den letzten 1 Tagen</i>, Filter Wert <i>ist nicht</i> „Im Bett“ und <i>ist nicht</i> „Wach“. Dann „Details von Gesundheitsproben abrufen“ → <i>Dauer</i>, dann „Statistik berechnen“ → <i>Summe</i>. Variable <code>Schlaf</code>. (Die App erkennt selbst, ob Sekunden, Minuten oder Stunden kommen.)</li>
-    <li><b>Schritte:</b> „Gesundheitsproben suchen“ → Typ <i>Schritte</i>, Startdatum <i>ist heute</i>, dann „Statistik berechnen“ → <i>Summe</i>. Variable <code>Schritte</code>.</li>
-    <li><b>Aktivenergie:</b> wie Schritte, Typ <i>Aktive Energie</i>. Variable <code>Aktivenergie</code>.</li>
-    <li><b>Datum:</b> „Datum formatieren“ mit <i>Aktuelles Datum</i>, Format <i>Eigenes</i>: <code>yyyy-MM-dd</code>. Variable <code>Datum</code>.</li>
-    <li><b>Text:</b> Aktion „Text“ und genau diesen Inhalt eintippen – die Teile in eckigen Klammern durch die gleichnamigen Variablen ersetzen (Variable antippen):<pre>${esc(SHORTCUT_JSON)}</pre></li>
-    <li>„In Zwischenablage kopieren“ und optional „Mitteilung anzeigen: Daten kopiert – FitCoach öffnen“.</li>
-    <li><b>Automatisch:</b> Kurzbefehle → Automation → Tageszeit (z. B. 7:00) → Kurzbefehl „FitCoach Daten“ → „Sofort ausführen“.</li>
+    <li><b>Ruhepuls:</b> „Gesundheitsproben suchen“ → Typ auf <i>Ruheherzfrequenz</i>, Startdatum <i>ist heute</i>, Sortieren nach <i>Startdatum</i>, Reihenfolge <i>Neueste zuerst</i>, Begrenzen an, <i>1</i>.</li>
+    <li><b>HRV:</b> „Gesundheitsproben suchen“ → Typ <i>Herzfrequenzvariabilität</i>, Startdatum <i>ist in den letzten 1 Tage</i>. Darunter „Statistik berechnen“ → <i>Durchschnitt</i>.</li>
+    <li><b>Schritte:</b> „Gesundheitsproben suchen“ → Typ <i>Schritte</i>, Startdatum <i>ist heute</i>. Darunter „Statistik berechnen“ → <i>Summe</i>.</li>
+    <li><b>Aktivenergie:</b> wie Schritte, nur Typ <i>Aktive Energie</i>, wieder mit „Statistik berechnen“ → <i>Summe</i>.</li>
+    <li><b>Schlaf (optional):</b> „Gesundheitsproben suchen“ → Typ <i>Schlafanalyse</i>, Startdatum <i>ist in den letzten 1 Tage</i>, Filter hinzufügen: Wert <i>ist nicht</i> „Im Bett“ und Wert <i>ist nicht</i> „Wach“. Darunter „Details von Gesundheitsproben abrufen“ → <i>Dauer</i>, darunter „Statistik berechnen“ → <i>Summe</i>.</li>
+    <li><b>Wörterbuch:</b> Aktion „Wörterbuch“ hinzufügen und mit „Neues Objekt hinzufügen“ → <i>Text</i> diese Schlüssel anlegen:
+      <pre>datum
+ruhepuls
+hrv
+schritte
+aktivkcal
+schlaf_h</pre>
+      Als Wert jeweils ins Feld tippen → <i>Variable auswählen</i> → das Ergebnis der passenden Aktion von oben antippen (bei HRV, Schritten, Energie und Schlaf das Ergebnis von „Statistik berechnen“). Bei <i>datum</i> die Variable <i>Aktuelles Datum</i> wählen, sie antippen und das Format auf <i>Eigenes</i> mit <code>yyyy-MM-dd</code> stellen.</li>
+    <li>„In Zwischenablage kopieren“ hinzufügen (Eingabe: <i>Wörterbuch</i>). Fertig.</li>
+    <li>Einmal mit ▶︎ testen: iOS fragt nach dem Zugriff auf Health-Daten → <b>Erlauben</b> (alle Kategorien einschalten).</li>
   </ol>
-  <p class="muted small">Danach FitCoach öffnen und „Watch-Daten einfügen“ tippen. Workouts trägst du mit einem Tipp auf „✓ Erledigt“ ein – die Dauer ist schon vorausgefüllt.</p></details>`;
+  <p class="muted small">Danach in FitCoach auf „⌚ Health-Daten holen“ tippen. Die App startet den Kurzbefehl; oben links erscheint „◀ FitCoach“ – antippen, dann „Jetzt einfügen“ → „Einsetzen“. Workouts trägst du mit „✓ Erledigt“ ein.</p></details>`;
 }
 
 function viewProfil() {
@@ -773,6 +785,7 @@ function viewProfil() {
     <label>Trainingstage</label><div class="checks">${[1, 2, 3, 4, 5, 6, 0].map((d) => chk('tage', d, WD[d], p.tage)).join('')}</div>
     <div class="grid2"><div><label>Minuten pro Einheit</label><input name="minuten" type="number" inputmode="numeric" value="${esc(p.minuten)}"></div>
     <div><label>Tag für die lange Einheit</label><select name="langerTag">${[6, 0, 5, 3].map((d) => `<option value="${d}" ${+p.langerTag === d ? 'selected' : ''}>${WD_LONG[d]}</option>`).join('')}</select></div></div>
+    <label>Name deines Kurzbefehls</label><input name="kurzbefehl" value="${esc(p.kurzbefehl || 'FitCoach Daten')}">
     <label>Ausstattung</label><input name="ausstattung" value="${esc(p.ausstattung)}">
     <label>Notizen für den Coach (Beschwerden, Vorlieben, Termine)</label><textarea name="notizen" rows="3" placeholder="z. B. Knie zwickt beim Laufen bergab, Mittwoch nur 30 Minuten">${esc(p.notizen)}</textarea>
     <div class="btns"><button class="btn primary block">Speichern</button></div></form>
@@ -845,6 +858,12 @@ const actions = {
   close: closeModal,
   copyRaw: async () => { try { await navigator.clipboard.writeText(window._lastRaw || ''); toast('Text kopiert'); } catch { toast('Kopieren nicht möglich'); } },
   importClip: importClipboard,
+  runShortcut: () => {
+    const name = state.profile.kurzbefehl || 'FitCoach Daten';
+    try { sessionStorage.setItem('fc_sc', String(Date.now())); } catch {}
+    location.href = 'shortcuts://run-shortcut?name=' + encodeURIComponent(name);
+    setTimeout(() => { if (!document.hidden) { try { sessionStorage.removeItem('fc_sc'); } catch {} toast('Kurzbefehle-App ließ sich nicht öffnen'); } }, 2500);
+  },
   metricForm: (el) => metricForm(el.dataset.date),
   logForm: (el) => logForm(el.dataset.date, el.dataset.adj === '1'),
   openSession: (el) => openSession(el.dataset.date),
@@ -925,7 +944,7 @@ const forms = {
     Object.assign(state.profile, {
       alter: fd.get('alter'), gewicht: fd.get('gewicht'), hfmax: fd.get('hfmax'), ftp: fd.get('ftp'), level: fd.get('level'),
       sportarten: fd.getAll('sportarten'), tage: fd.getAll('tage').map(Number), minuten: +fd.get('minuten') || 45,
-      langerTag: +fd.get('langerTag'), ausstattung: fd.get('ausstattung'), notizen: fd.get('notizen')
+      langerTag: +fd.get('langerTag'), ausstattung: fd.get('ausstattung'), kurzbefehl: (fd.get('kurzbefehl') || 'FitCoach Daten').trim(), notizen: fd.get('notizen')
     });
     save('profile');
     const after = JSON.stringify([state.profile.sportarten, state.profile.tage, state.profile.minuten, state.profile.level, state.profile.langerTag, state.profile.alter, state.profile.hfmax, state.profile.ftp]);
@@ -1001,6 +1020,11 @@ function render() {
   if (!+state.profile.alter && !+state.profile.hfmax && !Object.keys(state.metrics).length) state.tab = 'heute';
   render();
   // Bei Rückkehr in die App aktualisieren (z. B. neuer Tag)
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#modal').open) render(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    let t0 = 0; try { t0 = +sessionStorage.getItem('fc_sc') || 0; sessionStorage.removeItem('fc_sc'); } catch {}
+    if (t0 && Date.now() - t0 < 10 * 60 * 1000) { state.tab = 'heute'; render(); backFromShortcut(); return; }
+    if (!$('#modal').open) render();
+  });
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(() => {});
 })();

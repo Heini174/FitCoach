@@ -1,5 +1,5 @@
 // FitCoach Service Worker – cached die App-Dateien für Offline-Nutzung.
-const CACHE = 'fitcoach-v3';
+const CACHE = 'fitcoach-v4';
 const ASSETS = [
   './',
   './index.html',
