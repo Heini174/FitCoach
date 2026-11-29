@@ -304,35 +304,61 @@ function sportFrom(name) {
   if (/yoga|pilates|dehn|mobil|cool/.test(n)) return 'yoga';
   return 'mix';
 }
+function normText(t) {
+  return String(t || '')
+    .replace(/[“”„‟″«»]/g, '"').replace(/[‘’‚‛]/g, "'")
+    .replace(/[   ]/g, ' ').replace(/\r/g, '').trim();
+}
+// Findet "schlüssel": "wert" bzw. schlüssel: wert überall im Text – auch wenn das JSON kaputt ist
+function looseExtract(t) {
+  const out = {};
+  const re = /"?([A-Za-zÄÖÜäöüß_0-9]+)"?\s*[:=]\s*(?:"([^"]*)"|([^,;\n}]+))/g;
+  let m;
+  while ((m = re.exec(t))) {
+    const k = m[1].toLowerCase();
+    if (out[k] == null) out[k] = (m[2] !== undefined ? m[2] : m[3]).trim();
+  }
+  return out;
+}
+// Schlafdauer in Stunden – versteht 7,2 | 25920 (s) | 432 (min) | 7:12 | 7 Std. 12 Min. | 7h 12m
+function parseHours(v) {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number') return v > 1000 ? v / 3600 : v > 24 ? v / 60 : v;
+  const s = String(v);
+  let m = s.match(/(\d+):(\d{2})(?::(\d{2}))?/);
+  if (m) return +m[1] + +m[2] / 60 + (m[3] ? +m[3] / 3600 : 0);
+  const h = s.match(/(\d+(?:[.,]\d+)?)\s*(?:h|std|stunde)/i);
+  const mi = s.match(/(\d+)\s*(?:m(?!s)|min)/i);
+  if (h || mi) return (h ? parseFloat(h[1].replace(',', '.')) : 0) + (mi ? +mi[1] / 60 : 0);
+  const n = num(s);
+  return n == null ? null : n > 1000 ? n / 3600 : n > 24 ? n / 60 : n;
+}
 function parseImport(text) {
-  let t = String(text || '').trim().replace(/[“”„]/g, '"');
-  let data;
+  const t = normText(text);
+  let data = null;
   try { data = JSON.parse(t); } catch {
     const obj = t.match(/\{[\s\S]*\}/);
-    try { data = obj ? JSON.parse(obj[0]) : null; } catch { data = null; }
-    if (!data) {
-      data = {};
-      t.split(/\n|;/).forEach((l) => { const mm = l.match(/^\s*"?([\wäöüß_ ]+?)"?\s*[:=]\s*"?(.+?)"?\s*,?$/i); if (mm) data[mm[1].trim().toLowerCase()] = mm[2].trim(); });
-    }
+    if (obj) { try { data = JSON.parse(obj[0].replace(/\n/g, ' ')); } catch { data = null; } }
   }
+  if (!data || typeof data !== 'object') data = looseExtract(t);
   const days = Array.isArray(data) ? data : Array.isArray(data?.tage) ? data.tage : [data];
-  let nDays = 0, nWo = 0, lastDate = null;
+  let nDays = 0, nWo = 0, lastDate = null, found = {}, keys = [];
   for (const raw of days) {
     if (!raw || typeof raw !== 'object') continue;
-    const lower = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k.toLowerCase(), v]));
+    const lower = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k.toLowerCase().trim(), v]));
+    keys = Object.keys(lower);
     const datum = parseDate(lower.datum || lower.date);
     const entry = {};
     for (const [key, aliases] of Object.entries(KEY_ALIASES)) {
       const a = aliases.find((x) => lower[x] != null && lower[x] !== '');
       if (!a) continue;
-      let v = num(lower[a], key);
-      if (v == null) continue;
-      if (key === 'schlaf_h') v = v > 1000 ? v / 3600 : v > 24 ? v / 60 : v; // Sekunden/Minuten → Stunden
+      const v = key === 'schlaf_h' ? parseHours(lower[a]) : num(lower[a], key);
+      if (v == null || isNaN(v)) continue;
       entry[key] = Math.round(v * 10) / 10;
     }
     if (Object.keys(entry).length) {
       state.metrics[datum] = { ...(state.metrics[datum] || {}), ...entry };
-      nDays++; lastDate = datum;
+      nDays++; lastDate = datum; found = entry;
     }
     const wos = Array.isArray(lower.workouts) ? lower.workouts : [];
     for (const w of wos) {
@@ -347,18 +373,41 @@ function parseImport(text) {
     }
   }
   save('metrics', 'workouts');
-  return { nDays, nWo, lastDate };
+  return { nDays, nWo, lastDate, found, keys, raw: t };
+}
+const IMPORT_FIELDS = ['ruhepuls', 'hrv', 'schlaf_h', 'schritte', 'aktivkcal'];
+function importResult(r) {
+  const missing = IMPORT_FIELDS.filter((k) => r.found[k] == null);
+  if (!missing.length) {
+    closeModal();
+    toast(`✓ Werte für ${fmtDate(r.lastDate)} übernommen${r.nWo ? ` · ${r.nWo} Training(s)` : ''}`);
+    render();
+    return;
+  }
+  render();
+  modal(`<h3>${r.nDays ? 'Teilweise übernommen' : 'Keine Werte erkannt'}</h3>
+    ${r.nDays ? `<p class="muted small">Für ${fmtDate(r.lastDate, true)}:</p>` : ''}
+    <div class="metrics" style="grid-template-columns:repeat(2,1fr)">${IMPORT_FIELDS.map((k) => `<div class="metric"><div class="k">${METRICS[k].l}</div>
+      <div class="v ${r.found[k] == null ? 'lvl-rot' : 'lvl-gruen'}">${r.found[k] == null ? 'fehlt' : fmt(r.found[k], METRICS[k].d) + ' <small>' + METRICS[k].u + '</small>'}</div></div>`).join('')}</div>
+    <div class="note">${importHint(r, missing)}</div>
+    <details><summary>Empfangenen Text anzeigen</summary><pre>${esc(r.raw.slice(0, 1500)) || '(leer)'}</pre>
+    <button class="btn small" data-action="copyRaw">Text kopieren</button></details>
+    <div class="btns"><button class="btn primary" data-action="close">OK</button><button class="btn" data-action="metricForm" data-date="${r.lastDate || today()}">Fehlendes manuell eintragen</button></div>`);
+  window._lastRaw = r.raw;
+}
+function importHint(r, missing) {
+  if (!r.raw) return 'Die Zwischenablage war leer. Führe zuerst den Kurzbefehl aus und öffne dann FitCoach.';
+  if (!r.keys.length) return 'Im Text wurde kein Format wie <code>"ruhepuls":"52"</code> gefunden. Prüfe die Text-Aktion am Ende deines Kurzbefehls.';
+  const unknown = r.keys.filter((k) => !Object.values(KEY_ALIASES).flat().includes(k) && !['datum', 'date', 'workouts', 'tage'].includes(k));
+  let h = `Fehlende Werte sind meist leer, weil die Watch für diesen Zeitraum nichts gespeichert hat (z. B. HRV wird nicht jeden Tag gemessen) oder weil der Filter im Kurzbefehl nichts findet.`;
+  if (unknown.length) h += ` Unbekannte Bezeichnungen im Text: <b>${esc(unknown.join(', '))}</b> – bitte genau wie in der Anleitung schreiben.`;
+  return h + ' Du kannst mir den empfangenen Text auch schicken.';
 }
 async function importClipboard() {
-  try {
-    const text = await navigator.clipboard.readText();
-    const r = parseImport(text);
-    if (!r.nDays && !r.nWo) throw new Error('leer');
-    toast(`Übernommen: ${r.nDays ? 'Werte für ' + fmtDate(r.lastDate) : ''}${r.nWo ? ` · ${r.nWo} Training(s)` : ''}`);
-    render();
-  } catch {
-    openPaste();
-  }
+  let text = null;
+  try { text = await navigator.clipboard.readText(); } catch { text = null; }
+  if (text == null) return openPaste('Die App durfte die Zwischenablage nicht lesen. Auf dem iPhone musst du nach dem Tippen auf „Watch-Daten einfügen“ kurz auf die Blase „Einsetzen“ tippen. Alternativ hier einfügen:');
+  importResult(parseImport(text));
 }
 
 // ---------- KI-Coach ----------
@@ -784,8 +833,8 @@ function metricForm(date) {
     <div class="grid2">${Object.entries(METRICS).map(([k, v]) => `<div><label>${v.l}${v.u ? ' (' + v.u + ')' : ''}</label><input name="${k}" type="number" step="any" inputmode="decimal" value="${m[k] ?? ''}"></div>`).join('')}</div>
     <div class="btns"><button class="btn primary">Speichern</button><button type="button" class="btn ghost" data-action="close">Abbrechen</button></div></form>`);
 }
-function openPaste() {
-  modal(`<h3>Watch-Daten einfügen</h3><p class="muted small">Der Zugriff auf die Zwischenablage hat nicht geklappt oder sie war leer. Füge den Text aus deinem Kurzbefehl hier ein (lange tippen → Einsetzen):</p>
+function openPaste(msg) {
+  modal(`<h3>Watch-Daten einfügen</h3><p class="muted small">${esc(msg || 'Füge den Text aus deinem Kurzbefehl hier ein (lange tippen → Einsetzen):')}</p>
     <form data-form="paste"><textarea name="t" rows="6" placeholder='{"datum":"2026-11-29","ruhepuls":"52", …}'></textarea>
     <div class="btns"><button class="btn primary">Übernehmen</button><button type="button" class="btn ghost" data-action="close">Abbrechen</button></div></form>`);
 }
@@ -794,6 +843,7 @@ function openPaste() {
 const actions = {
   tab: (el) => { state.tab = el.dataset.tab; closeModal(); render(); window.scrollTo(0, 0); },
   close: closeModal,
+  copyRaw: async () => { try { await navigator.clipboard.writeText(window._lastRaw || ''); toast('Text kopiert'); } catch { toast('Kopieren nicht möglich'); } },
   importClip: importClipboard,
   metricForm: (el) => metricForm(el.dataset.date),
   logForm: (el) => logForm(el.dataset.date, el.dataset.adj === '1'),
@@ -887,11 +937,7 @@ const forms = {
   settings: (f) => { const fd = new FormData(f); state.settings.apiKey = fd.get('apiKey').trim(); state.settings.model = fd.get('model'); save('settings'); toast('KI-Einstellungen gespeichert'); },
   chat: (f) => { const q = f.q.value.trim(); if (!q || state.busy) return; if (state.settings.apiKey) askClaude(q); else handoff(q); },
   answer: (f) => { if (addAnswer(f.t.value)) closeModal(); else toast('Kein Text eingefügt'); },
-  paste: (f) => {
-    const r = parseImport(f.t.value);
-    if (!r.nDays && !r.nWo) return toast('Keine Werte erkannt – Format prüfen');
-    closeModal(); toast(`Werte für ${fmtDate(r.lastDate || today())} übernommen`); render();
-  },
+  paste: (f) => { importResult(parseImport(f.t.value)); },
   metrics: (f) => {
     const fd = new FormData(f); const d = fd.get('datum') || today(); const e = {};
     for (const k of Object.keys(METRICS)) { const v = num(fd.get(k)); if (v != null) e[k] = v; }
